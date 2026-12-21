@@ -1,0 +1,26 @@
+# Secrets and runtime data (never commit)
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Local environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local archives/build output
+aviha-bot*.zip
+*.part
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
