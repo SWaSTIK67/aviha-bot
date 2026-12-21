@@ -55,7 +55,22 @@ You should see `Aviha is online`, `Synced 3 slash command(s)`, and
 
 ## 5. Run it as a systemd service
 
-Create `/etc/systemd/system/aviha.service`:
+The repo ships the unit at `deploy/aviha.service`. Replace `YOUR_LINUX_USER`
+with your VPS account and install it with:
+
+```bash
+cd ~/aviha-bot
+sed "s/YOUR_LINUX_USER/$USER/g" deploy/aviha.service | sudo tee /etc/systemd/system/aviha.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now aviha
+sudo systemctl status aviha --no-pager
+```
+
+If you cloned somewhere other than `/home/$USER/aviha-bot`, edit
+`WorkingDirectory` and `ExecStart` in `/etc/systemd/system/aviha.service`
+before running `daemon-reload`.
+
+Or create `/etc/systemd/system/aviha.service` manually:
 
 ```ini
 [Unit]
@@ -66,17 +81,23 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=YOUR_LINUX_USER
+Group=YOUR_LINUX_USER
 WorkingDirectory=/home/YOUR_LINUX_USER/aviha-bot
 ExecStart=/home/YOUR_LINUX_USER/aviha-bot/.venv/bin/python run.py
 Restart=always
 RestartSec=5
+TimeoutStopSec=15
 Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-Replace `YOUR_LINUX_USER` with the account that owns the files, then:
+Replace `YOUR_LINUX_USER` in both places, then:
 
 ```bash
 sudo systemctl daemon-reload
