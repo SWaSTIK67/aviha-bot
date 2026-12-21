@@ -475,6 +475,7 @@ It sends one in-character prompt and prints the reply. A failure prints a redact
 | `/pull` says "local changes" | Commit or stash local edits on the VPS (`git status` to see them); runtime `.env`/`data/` files are already ignored |
 | Aviha ignores a channel after `/setup` | Confirm that channel ID is allowed by `ALLOWED_CHANNEL_IDS` and that she can View Channels, Send Messages, and Read Message History there; run `/setup` to check the locked channel |
 | `403 Missing Access` syncing commands / "not in configured guild" | Aviha has not been invited to `DISCORD_GUILD_ID` (or the ID is wrong). Invite her with the Bot + `applications.commands` scopes, confirm the server ID, and restart the bot |
+| Aviha replies twice to every message | Two bot processes are online with the same `DISCORD_TOKEN` (for example the old local bot and the VPS bot, or two VPS processes). Stop every copy except the one on the VPS; the per-instance SQLite idempotency guard cannot see messages processed by another process |
 | LLM error in logs / fallback replies | Check `LLM_API_KEY`, `LLM_API_BASE`, `LLM_MODEL`, and `LLM_MODEL_FALLBACKS`; providers rate-limit or reject unknown models. Run `scripts/smoke_llm.py` and check the `Switching from ...` / `cooling down` log lines |
 | `discord.LoginFailure` | Token is wrong or was reset; update `DISCORD_TOKEN` |
 | `PrivilegedIntentsRequired` | Enable Message Content Intent for the bot |

@@ -98,6 +98,15 @@ sudo systemctl stop aviha
 sudo systemctl start aviha
 ```
 
+Only run one copy of the bot with a given `DISCORD_TOKEN`. If the old local
+copy is still running while the VPS copy is online, both receive the same
+messages and Aviha replies twice. Stop the local copy and confirm the VPS has
+only one process:
+
+```bash
+pgrep -af run.py
+```
+
 ## 6. Updating the bot
 
 ### From Discord
