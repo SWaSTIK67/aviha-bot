@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import discord
@@ -12,6 +13,7 @@ from discord.ext import commands
 
 from ..actions import ActionCommand
 from ..config import PROJECT_ROOT
+from ..envfile import EnvUpdateError, ai_settings_updates, update_env_file
 from ..updater import GitUpdater, UpdateError
 
 if TYPE_CHECKING:
@@ -249,7 +251,7 @@ class SetupCommands(commands.Cog):
 
 
 class AdminCommands(commands.Cog):
-    """`/pull` checks GitHub, fast-forwards the checkout, and restarts the bot."""
+    """`/pull` checks GitHub and restarts; `/setai` updates `.env` and restarts."""
 
     def __init__(
         self,
@@ -257,10 +259,12 @@ class AdminCommands(commands.Cog):
         *,
         updater: GitUpdater | None = None,
         restart_delay: float = 1.5,
+        env_path: str | Path | None = None,
     ) -> None:
         self.bot = bot
         self.updater = updater or GitUpdater(PROJECT_ROOT)
         self.restart_delay = restart_delay
+        self.env_path = Path(env_path) if env_path is not None else PROJECT_ROOT / ".env"
         self._pull_lock = asyncio.Lock()
 
     @staticmethod
@@ -277,7 +281,7 @@ class AdminCommands(commands.Cog):
                 text, ephemeral=True, allowed_mentions=_NO_MENTIONS
             )
         except discord.HTTPException:
-            logger.debug("Could not send pull follow-up", exc_info=True)
+            logger.debug("Could not send admin command follow-up", exc_info=True)
 
     @app_commands.command(
         name="pull",
@@ -351,6 +355,88 @@ class AdminCommands(commands.Cog):
                 interaction,
                 f"pulled {status.behind} update(s) on `{status.branch}` "
                 f"({status.local_rev} -> {result.local_rev}). restarting now...",
+            )
+
+        if self.restart_delay > 0:
+            await asyncio.sleep(self.restart_delay)
+        self.updater.restart()
+
+    @app_commands.command(
+        name="setai",
+        description="Update the AI provider key/model in .env and restart Aviha.",
+    )
+    @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.describe(
+        key="New API key. Saved only to the gitignored .env file.",
+        base_url="HTTPS OpenAI-compatible API base (default: OpenRouter).",
+        model="Primary model (default: prime-intellect/intellect-4:free).",
+        fallbacks="Comma-separated fallback models (default: built-in free chain).",
+        memory_model="Memory extraction model (default: same as primary).",
+    )
+    async def setai_slash(
+        self,
+        interaction: discord.Interaction,
+        key: str,
+        base_url: str | None = None,
+        model: str | None = None,
+        fallbacks: str | None = None,
+        memory_model: str | None = None,
+    ) -> None:
+        guild = interaction.guild
+        if guild is None or not self.bot.is_guild_allowed(guild.id):
+            await interaction.response.send_message(
+                "i don't work here.", ephemeral=True, allowed_mentions=_NO_MENTIONS
+            )
+            return
+        if not self._can_manage(interaction):
+            await interaction.response.send_message(
+                "only someone with manage server can change my ai settings.",
+                ephemeral=True,
+                allowed_mentions=_NO_MENTIONS,
+            )
+            return
+        if self._pull_lock.locked():
+            await interaction.response.send_message(
+                "another admin update is already running. give me a sec.",
+                ephemeral=True,
+                allowed_mentions=_NO_MENTIONS,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        async with self._pull_lock:
+            try:
+                updates = ai_settings_updates(
+                    api_key=key,
+                    base_url=base_url,
+                    model=model,
+                    fallbacks=fallbacks,
+                    memory_model=memory_model,
+                )
+            except EnvUpdateError as exc:
+                await self._followup(interaction, f"couldn't update ai settings: {exc}")
+                return
+
+            try:
+                await asyncio.to_thread(update_env_file, self.env_path, updates)
+            except EnvUpdateError as exc:
+                await self._followup(interaction, f"couldn't save ai settings: {exc}")
+                return
+            except Exception:
+                logger.exception("Unexpected .env update failure")
+                await self._followup(
+                    interaction, "couldn't save ai settings. check the bot logs."
+                )
+                return
+
+            fallback_csv = updates["LLM_MODEL_FALLBACKS"]
+            fallback_count = len(fallback_csv.split(",")) if fallback_csv else 0
+            await self._followup(
+                interaction,
+                f"ai settings saved: `{updates['LLM_MODEL']}` with "
+                f"{fallback_count} fallback(s). restarting now...",
             )
 
         if self.restart_delay > 0:

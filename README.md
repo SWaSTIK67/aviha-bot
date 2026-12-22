@@ -7,7 +7,7 @@ She is **not** a general-purpose assistant. She only speaks when someone:
 1. **Mentions her** with `@Aviha`,
 2. **Directly replies** to one of her Discord messages,
 3. Posts **any message in her locked auto-reply channel** (set with `/setup`), or
-4. Uses an explicit command: `/forgetme`, `!forgetme`, `/setup`, `/pull`, the SFW action commands (`owo kiss @user`, `@Aviha kill @user`, `!hug @user`, etc.), or `!roast @user`.
+4. Uses an explicit command: `/forgetme`, `!forgetme`, `/setup`, `/pull`, `/setai`, the SFW action commands (`owo kiss @user`, `@Aviha kill @user`, `!hug @user`, etc.), or `!roast @user`.
 
 Every triggering message gets at most one reply.
 
@@ -18,6 +18,7 @@ Every triggering message gets at most one reply.
 - **Strict trigger rules** — no replies to ordinary chat, other members' conversations, other bots, herself, or DMs — except inside the one auto-reply channel chosen with `/setup`.
 - **`/setup` auto-reply channel** — lock Aviha into a single channel where she answers every human message with no ping or Discord reply needed. Every other channel stays silent by default (including direct pings); optionally allow direct `@mentions`/replies outside with `outside_mentions:true`. Settings persist in SQLite per server, and `/setup reset:true` restores mention/reply-only mode. Requires **Manage Server** permission.
 - **`/pull` self-update** — checks GitHub for new commits on the current branch, fast-forwards the checkout only when the working tree is clean and updates exist, then restarts Aviha in place. Requires **Manage Server** permission and a git clone on the VPS.
+- **`/setai` AI settings update** — Manage Server-only slash command that updates the LLM API key, base URL, primary model, fallbacks, and memory model in the gitignored `.env` file, then restarts Aviha. Defaults to OpenRouter with `prime-intellect/intellect-4:free`; the API key is never echoed to Discord or logged.
 - **Discord reply awareness** — follows direct replies and parent chains, and replies to the triggering message.
 - **Context-aware mentions** — reads recent channel history before replying (with a SQLite fallback).
 - **Persistent SQLite memory**
@@ -49,6 +50,8 @@ aviha/
 ├── pytest.ini
 ├── prompts/
 │   └── system_prompt.txt           # Aviha's configurable personality
+├── deploy/
+│   └── aviha.service               # systemd unit for VPS hosting
 ├── aviha_bot/
 │   ├── __init__.py
 │   ├── __main__.py                 # python -m aviha_bot
@@ -56,9 +59,10 @@ aviha/
 │   ├── bot.py                      # Discord client, events, context, lifecycle
 │   ├── cogs/
 │   │   ├── __init__.py
-│   │   └── commands.py             # /forgetme, !forgetme, /setup, !kiss, !kill, !hug, !roast
+│   │   └── commands.py             # /forgetme, !forgetme, /setup, /pull, /setai, actions, !roast
 │   ├── config.py                   # typed environment settings
 │   ├── database.py                 # SQLite schema and queries
+│   ├── envfile.py                  # atomic, validated .env updates for /setai
 │   ├── llm.py                      # OpenAI-compatible async client + retries
 │   ├── memory.py                   # background memory extraction
 │   ├── prompts.py                  # prompt builder + output sanitizer
@@ -72,6 +76,7 @@ aviha/
     ├── test_bot_integration.py     # fake Discord flow tests
     ├── test_config.py
     ├── test_database.py
+    ├── test_envfile.py             # /setai .env validation + atomic write tests
     ├── test_llm.py                 # HTTP-level API integration tests
     ├── test_memory.py
     ├── test_prompts.py
@@ -151,12 +156,12 @@ Minimum required values:
 ```dotenv
 DISCORD_TOKEN=your-discord-bot-token
 DISCORD_GUILD_ID=123456789012345678
-LLM_API_KEY=your-llm-api-key
-LLM_API_BASE=https://api.openai.com/v1
-LLM_MODEL=gpt-4o-mini
+LLM_API_KEY=your-openrouter-api-key
+LLM_API_BASE=https://openrouter.ai/api/v1
+LLM_MODEL=prime-intellect/intellect-4:free
 ```
 
-`.env` is loaded automatically and is listed in `.gitignore`. Never share it or paste its contents into chat.
+`.env` is loaded automatically and is listed in `.gitignore`. Never share it or paste its contents into chat. Once the bot is online, a Manage Server member can also update the AI key/model with `/setai` (see below).
 
 ### 4. Choose an LLM provider
 
@@ -166,7 +171,7 @@ LLM_MODEL=gpt-4o-mini
 | --- | --- | --- |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
 | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.5-flash-lite` |
-| OpenRouter | `https://openrouter.ai/api/v1` | any chat model listed by OpenRouter |
+| OpenRouter | `https://openrouter.ai/api/v1` | `prime-intellect/intellect-4:free` (or any listed chat model) |
 | Groq | `https://api.groq.com/openai/v1` | any chat model listed by Groq |
 | Ollama (local) | `http://localhost:11434/v1` | e.g. `llama3.1` |
 
@@ -178,10 +183,12 @@ Optional: tune the model for memory extraction separately with `MEMORY_EXTRACTIO
 
 Set `LLM_MODEL_FALLBACKS` to a comma-separated, ordered list of extra models. Aviha starts with `LLM_MODEL`; if that model is rate-limited, unavailable, repeatedly failing, or returns empty content, she immediately tries the next available model. A model that hits a rate/usage limit is skipped for `LLM_MODEL_COOLDOWN_SECONDS` (default 300) before it is tried again. Memory extraction uses the same chain.
 
+OpenRouter free-tier example (the defaults used by `/setai`):
+
 ```dotenv
-LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai
-LLM_MODEL=gemini-3.5-flash-lite
-LLM_MODEL_FALLBACKS=gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-3.1-flash-lite-preview
+LLM_API_BASE=https://openrouter.ai/api/v1
+LLM_MODEL=prime-intellect/intellect-4:free
+LLM_MODEL_FALLBACKS=nvidia/nemotron-3-ultra-550b-a55b:free,recursive/flint-v1.1:free,nvidia/nemotron-3.5-super-vl:free
 ```
 
 Model availability and free-tier quotas change over time, so check the current list and keep a few fallbacks. A rate limit is usually per account or per project rather than per model name, so fallbacks only help if the provider gives each model its own quota. Authentication errors (401/403) and malformed-request errors (ordinary 400s) fail immediately instead of rotating, because every model would fail the same way.
@@ -200,7 +207,7 @@ or:
 .\.venv\Scripts\python.exe -m aviha_bot
 ```
 
-On startup Aviha logs in, syncs `/forgetme`, `/setup`, and `/pull` to your guild, and logs `Aviha is online as ...`. Then in Discord:
+On startup Aviha logs in, syncs `/forgetme`, `/setup`, `/pull`, and `/setai` to your guild, and logs `Aviha is online as ...`. Then in Discord:
 
 - Say `@Aviha hey` → she replies once.
 - Reply to one of her messages using Discord's Reply action → she continues the thread.
@@ -208,6 +215,7 @@ On startup Aviha logs in, syncs `/forgetme`, `/setup`, and `/pull` to your guild
 - Run `/setup channel:#your-channel` → she answers every human message in that channel without a ping; all other channels stay silent by default.
 - Run `/setup` → show the current lock status. `/setup reset:true` unlocks her; `/setup outside_mentions:true` lets direct pings still work outside the locked channel.
 - Run `/pull` → check GitHub for new commits; if there are any, she fast-forwards the checkout and restarts in place.
+- Run `/setai key:<your-key>` → update the LLM key (defaults to OpenRouter and `prime-intellect/intellect-4:free`) in `.env` and restart; optional `base_url`, `model`, `fallbacks`, and `memory_model` fields customize it.
 - Run `/forgetme` to clear her private memory of you.
 - Say `owo kiss @someone` or `@Aviha kill @someone` → she replies with an anime reaction GIF.
 - Use `!kiss @someone`, `!kill @someone`, or `!hug @someone` → same action GIF via prefix command.
@@ -237,6 +245,7 @@ If you change `prompts/system_prompt.txt`, restart the bot.
 | Message in a channel outside `ALLOWED_CHANNEL_IDS` | No |
 | `/setup` (Manage Server required) | Yes, ephemeral setup/status confirmation |
 | `/pull` (Manage Server required) | Yes, ephemeral check/pull/restart result |
+| `/setai` (Manage Server required) | Yes, ephemeral save/restart confirmation |
 | `/forgetme` or `!forgetme` | Yes, explicit command |
 | `owo kiss @user`, `owo kill @user`, `owo hug @user` | Yes, action GIF reply |
 | `@Aviha kiss @user` / `@Aviha kill @user` / `@Aviha hug @user` | Yes, action GIF reply (mention trigger) |
@@ -293,6 +302,27 @@ Details:
 - **Restart behavior:** `os.execv` replaces the current Python process; it works with systemd, tmux, or a foreground terminal. With systemd, the service stays active and reconnects automatically. If the bot is run under a custom supervisor, that supervisor should also have restart-on-exit enabled.
 - **Output safety:** git errors shown in Discord are truncated and credential patterns (HTTPS userinfo, `ghp_…`/`github_pat_…` tokens) are redacted.
 - **No-op restart:** nothing is restarted when the check fails, there are no updates, or the pull fails.
+
+### AI settings (`/setai`)
+
+`/setai key:<api-key>` writes LLM provider settings to the local, gitignored `.env` and restarts Aviha in place. The defaults are OpenRouter and the free Prime Intellect model:
+
+| Field | Default |
+| --- | --- |
+| `LLM_API_BASE` | `https://openrouter.ai/api/v1` |
+| `LLM_MODEL` | `prime-intellect/intellect-4:free` |
+| `LLM_MODEL_FALLBACKS` | `nvidia/nemotron-3-ultra-550b-a55b:free,recursive/flint-v1.1:free,nvidia/nemotron-3.5-super-vl:free` |
+| `MEMORY_EXTRACTION_MODEL` | same as `LLM_MODEL` |
+
+Optional slash options: `base_url`, `model`, `fallbacks` (comma-separated), and `memory_model`.
+
+Details:
+
+- **Permissions:** guild-only, requires **Manage Server** (or Administrator). `/setai` shares the admin update lock with `/pull`.
+- **Secrets stay local:** only the five LLM keys are changed. `.env` remains gitignored; the API key is never echoed in Discord replies or logged, and `/pull` never overwrites `.env`.
+- **Validation:** base URLs must be HTTPS with no credentials, query, or fragment; keys/models cannot contain spaces or control characters; fallback lists must be non-empty comma-separated model IDs (max 6, deduplicated, primary excluded). Invalid input leaves `.env` untouched and does not restart.
+- **Atomic write:** other `.env` lines and comments are preserved, duplicate assignments are updated together, and the file is replaced atomically while keeping its permissions.
+- **Restart behavior:** confirms the primary model and fallback count (never the key), then restarts via `os.execv` like `/pull`.
 
 ### Action commands
 
@@ -442,7 +472,8 @@ Install the test dependencies and run the suite from `aviha/`:
 What the suite covers:
 
 - **Trigger detection** (`tests/test_triggers.py`): direct mention, raw `<@id>` fallback, direct reply, mention+reply combined, ordinary messages, replies to other members/bots, unresolved replies, self/bot/DM messages, auto-channel triggers, locked-channel silence, optional outside pings, and mention stripping.
-- **Bot flow integration** (`tests/test_bot_integration.py`): fake Discord objects drive `AvihaBot` end-to-end — ordinary messages produce no reply, mentions and replies produce exactly one, duplicate delivery is ignored, reply chains are followed, recent context appears in the prompt, private memory stays isolated between speakers, LLM failures produce one fallback, disallowed channels are ignored, the `/forgetme` and `!forgetme` command callbacks clear only the caller, `/setup` locks, updates, permission-checks, and resets the auto-reply channel, and `/pull` checks, pulls, refuses dirty trees, reports errors, and restarts only after a successful pull.
+- **Bot flow integration** (`tests/test_bot_integration.py`): fake Discord objects drive `AvihaBot` end-to-end — ordinary messages produce no reply, mentions and replies produce exactly one, duplicate delivery is ignored, reply chains are followed, recent context appears in the prompt, private memory stays isolated between speakers, LLM failures produce one fallback, disallowed channels are ignored, the `/forgetme` and `!forgetme` command callbacks clear only the caller, `/setup` locks, updates, permission-checks, and resets the auto-reply channel, `/pull` checks, pulls, refuses dirty trees, reports errors, and restarts only after a successful pull, and `/setai` validates, writes only `.env`, hides the key from replies, refuses non-admins, and restarts only on success.
+- **`.env` updates** (`tests/test_envfile.py`): OpenRouter defaults, custom model chains, fallback dedupe, HTTPS/credential/newline validation, duplicate assignment handling, comment preservation, atomic replacement, and no temp files left behind.
 - **Memory separation and clearing** (`tests/test_database.py`, `tests/test_memory.py`): per-member storage, shared-vs-private separation, persistence across reopen, guild auto-channel settings across reopen, forget-me only clearing that member, sensitive-memory filtering, stale-extraction blocking, and extraction-prompt isolation.
 - **API integration** (`tests/test_llm.py`): `httpx.MockTransport` verifies the real request URL, Bearer auth header, JSON payload, model/messages forwarding, 429 `Retry-After` retry, 5xx retry, transport-error retry, non-retryable 4xx handling, redaction, malformed responses, content-part joining, model rotation on 429/5xx/empty output, cooldown skipping, explicit-model fallback, and fail-fast auth/malformed-request errors.
 - **Prompt safety** (`tests/test_prompts.py`): current-speaker-only notes, runtime boundaries, reply-chain ordering, output prefix/fence cleanup, mass-mention defusing, and length limits.
@@ -473,6 +504,9 @@ It sends one in-character prompt and prints the reply. A failure prints a redact
 | `/pull` says "not running from a git repository" | Clone the repo on the VPS with `git clone` and run the bot from that checkout instead of an unzipped folder |
 | `/pull` says "no upstream" | Run `git branch --set-upstream-to=origin/main` in the bot directory on the VPS |
 | `/pull` says "local changes" | Commit or stash local edits on the VPS (`git status` to see them); runtime `.env`/`data/` files are already ignored |
+| `/setai` is missing from Discord | Run `/pull` to fetch the code that adds it and restart, or update the VPS checkout manually and restart. If the bot was not invited with `applications.commands`, re-invite it |
+| `/setai` says "manage server" | Only members with Manage Server (or Administrator) can change AI settings; `/setai` also refuses to run while `/pull` is active |
+| `/setai` says "couldn't update ai settings" | Fix the rejected value and run it again: base URL must be HTTPS without credentials; models cannot contain spaces; fallbacks are comma-separated with no empty entries. Nothing was written or restarted |
 | Aviha ignores a channel after `/setup` | Confirm that channel ID is allowed by `ALLOWED_CHANNEL_IDS` and that she can View Channels, Send Messages, and Read Message History there; run `/setup` to check the locked channel |
 | `403 Missing Access` syncing commands / "not in configured guild" | Aviha has not been invited to `DISCORD_GUILD_ID` (or the ID is wrong). Invite her with the Bot + `applications.commands` scopes, confirm the server ID, and restart the bot |
 | Aviha replies twice to every message | Two bot processes are online with the same `DISCORD_TOKEN` (for example the old local bot and the VPS bot, or two VPS processes). Stop every copy except the one on the VPS; the per-instance SQLite idempotency guard cannot see messages processed by another process |

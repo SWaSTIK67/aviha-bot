@@ -957,7 +957,10 @@ def configure_logging(level: str) -> None:
 
 
 def main() -> int:
-    load_dotenv(PROJECT_ROOT / ".env")
+    # override=True matters after os.execv restarts: the previous process already
+    # exported old .env values into the inherited environment, and `/setai` must
+    # be able to apply freshly written values from disk.
+    load_dotenv(PROJECT_ROOT / ".env", override=True)
 
     try:
         settings = Settings.from_env()

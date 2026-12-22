@@ -36,11 +36,13 @@ Fill in:
 
 - `DISCORD_TOKEN` — your Discord bot token.
 - `DISCORD_GUILD_ID` — the server ID where Aviha should live.
-- `LLM_API_KEY` — your Google Gemini API key.
-- Leave the Gemini `LLM_API_BASE`, `LLM_MODEL`, and `LLM_MODEL_FALLBACKS`
-  values as they are unless you change providers.
+- `LLM_API_KEY` — your OpenRouter API key (or another OpenAI-compatible provider).
+- Leave the OpenRouter `LLM_API_BASE`, `LLM_MODEL`, and `LLM_MODEL_FALLBACKS`
+  values from `.env.example` unless you change providers.
 
-Never share `.env` or commit it to git.
+Never share `.env` or commit it to git. After the bot is online, a Manage Server
+member can also update the AI key and model from Discord with `/setai` (see
+section 6).
 
 ## 4. Test it once in the foreground
 
@@ -50,7 +52,7 @@ python scripts/smoke_llm.py
 python run.py
 ```
 
-You should see `Aviha is online`, `Synced 3 slash command(s)`, and
+You should see `Aviha is online`, `Synced 4 slash command(s)`, and
 `Connected to guild`. Press `Ctrl+C` after confirming it works.
 
 ## 5. Run it as a systemd service
@@ -132,9 +134,28 @@ pgrep -af run.py
 
 ### From Discord
 
-Use `/pull` (Manage Server required). It checks GitHub for new commits on the
-current branch, fast-forwards the checkout if the working tree is clean, and
-restarts the Python process in place. If there are no updates, nothing restarts.
+Use `/setai` (Manage Server required) to change the AI provider without SSH:
+
+```text
+/setai key:<your-openrouter-key>
+```
+
+That saves `LLM_API_KEY`, `LLM_API_BASE`, `LLM_MODEL`,
+`LLM_MODEL_FALLBACKS`, and `MEMORY_EXTRACTION_MODEL` to the VPS-only `.env`,
+then restarts Aviha. It defaults to OpenRouter with
+`prime-intellect/intellect-4:free` and the fallback chain from `.env.example`.
+Optional fields: `base_url`, `model`, `fallbacks` (comma-separated), and
+`memory_model`. The key is not echoed or logged, and `.env` is never pushed to
+GitHub.
+
+If `/setai` is not available yet, run `/pull` once so the VPS fetches the code
+that adds it and restarts.
+
+Use `/pull` (Manage Server required) to update code. It checks GitHub for new
+commits on the current branch, fast-forwards the checkout if the working tree
+is clean, and restarts the Python process in place. If there are no updates,
+nothing restarts. `/pull` never updates `.env`, so your key and model settings
+survive code updates.
 
 ### Manually
 

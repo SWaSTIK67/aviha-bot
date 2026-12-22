@@ -22,7 +22,7 @@ from aviha_bot.llm import LLMClient, LLMError
 
 
 async def check() -> int:
-    load_dotenv(ROOT / ".env")
+    load_dotenv(ROOT / ".env", override=True)
     try:
         settings = Settings.from_env()
         prompt = load_system_prompt(settings.system_prompt_path)

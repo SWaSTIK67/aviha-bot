@@ -837,6 +837,7 @@ def test_action_prefix_commands_register_and_unknown_member_gets_hint(tmp_path):
             "forgetme",
             "setup",
             "pull",
+            "setai",
         }
 
         ctx = FakeContext(FakeMessage(250, ALICE, "!kiss <@2>", channel=channel))
@@ -1351,5 +1352,88 @@ def test_pull_command_refuses_dirty_tree_and_reports_errors(tmp_path):
         assert "pull failed" in pull_text
         assert "non-fast-forward" in pull_text
         assert failing_pull.restarted == 0
+
+    run_flow(tmp_path, llm, extractor, scenario)
+
+
+def _env_values(path):
+    return dict(
+        line.split("=", 1)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    )
+
+
+def test_setai_updates_env_without_leaking_key_and_restarts(tmp_path):
+    llm, extractor = StubLLM(), StubExtractor()
+    updater = StubUpdater()
+    secret = "sk-or-v1-super-secret-test-key"
+    admin = FakeUser(
+        410,
+        display_name="Admin",
+        name="admin",
+        guild_permissions=SimpleNamespace(manage_guild=True, administrator=False),
+    )
+    denied = FakeUser(
+        411,
+        display_name="Denied",
+        name="denied",
+        guild_permissions=SimpleNamespace(manage_guild=False, administrator=False),
+    )
+
+    async def scenario(bot, db):
+        env_path = tmp_path / ".env"
+        env_path.write_text(
+            "DISCORD_TOKEN=keep-me\nLLM_API_KEY=old-key\nLLM_MODEL=old-model\n",
+            encoding="utf-8",
+        )
+        cog = AdminCommands(
+            bot, updater=updater, restart_delay=0, env_path=env_path
+        )
+        await bot.add_cog(cog)
+
+        denied_interaction = _pull_interaction(denied)
+        await AdminCommands.setai_slash.callback(
+            cog, denied_interaction, key=secret
+        )
+        denied_text, denied_kwargs = denied_interaction.response.sent
+        assert "manage server" in denied_text
+        assert secret not in denied_text
+        assert denied_kwargs["ephemeral"] is True
+        assert denied_interaction.response.deferred is None
+        assert updater.restarted == 0
+        assert _env_values(env_path)["LLM_API_KEY"] == "old-key"
+
+        interaction = _pull_interaction(admin)
+        await AdminCommands.setai_slash.callback(cog, interaction, key=secret)
+        assert interaction.response.deferred == {"ephemeral": True, "thinking": True}
+        content, kwargs = interaction.followup.sent[0]
+        assert "ai settings saved" in content
+        assert "prime-intellect/intellect-4:free" in content
+        assert secret not in content
+        assert kwargs["ephemeral"] is True
+        assert updater.restarted == 1
+
+        values = _env_values(env_path)
+        assert values["DISCORD_TOKEN"] == "keep-me"
+        assert values["LLM_API_KEY"] == secret
+        assert values["LLM_API_BASE"] == "https://openrouter.ai/api/v1"
+        assert values["LLM_MODEL"] == "prime-intellect/intellect-4:free"
+        assert values["LLM_MODEL_FALLBACKS"] == (
+            "nvidia/nemotron-3-ultra-550b-a55b:free,"
+            "recursive/flint-v1.1:free,"
+            "nvidia/nemotron-3.5-super-vl:free"
+        )
+        assert values["MEMORY_EXTRACTION_MODEL"] == "prime-intellect/intellect-4:free"
+
+        before = env_path.read_text(encoding="utf-8")
+        bad = _pull_interaction(admin)
+        bad_secret = "sk-or-v1-bad\nLEAK=1"
+        await AdminCommands.setai_slash.callback(cog, bad, key=bad_secret)
+        bad_text, _ = bad.followup.sent[0]
+        assert "couldn't update ai settings" in bad_text
+        assert "sk-or-v1-bad" not in bad_text
+        assert env_path.read_text(encoding="utf-8") == before
+        assert updater.restarted == 1
 
     run_flow(tmp_path, llm, extractor, scenario)
